@@ -1,0 +1,44 @@
+name: Staging availability
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-availability
+  cancel-in-progress: false
+
+jobs:
+  availability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check website and backend
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const site = 'https://scholara-staging--staging.expo.app';
+          const api = 'https://laobhrqeztrszzuwfvfo.supabase.co/rest/v1/rpc/get_operations_state';
+          // This is a publishable key, not a privileged credential.
+          const apikey = 'sb_publishable_D8Bj8XJ0lirg0oemg60Y8Q_wvTx0O4h';
+          async function check() {
+            const page = await fetch(site, {signal: AbortSignal.timeout(15000), redirect: 'error'});
+            if (page.status !== 200 || !(await page.text()).includes('/_expo/static/js/web/')) throw Error('Website check failed');
+            const response = await fetch(api, {method:'POST', headers:{apikey,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(15000),redirect:'error'});
+            if (response.status !== 200) throw Error('Backend check failed');
+            const state = await response.json();
+            if (typeof state.signup_enabled !== 'boolean' || typeof state.social_writes_enabled !== 'boolean') throw Error('Backend response invalid');
+          }
+          let passed = false;
+          for(let attempt=0;attempt<3;attempt++) {
+            try { await check(); passed=true; break; }
+            catch { console.log(`Availability attempt ${attempt+1} failed`); }
+            if(attempt<2) await new Promise(resolve=>setTimeout(resolve,5000));
+          }
+          if(!passed) { console.error('::error::Staging availability check failed after three attempts'); process.exitCode=1; }
+          else console.log('Staging website and backend passed');
+          NODE
